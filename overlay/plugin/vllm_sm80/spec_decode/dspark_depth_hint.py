@@ -7,11 +7,13 @@
 requests the server holds (the last entry repeats), for example
 ``full=7,7,5,5;base=5,5,5,3``:
 
-* ``full``: the width of a step whose every decoding request accepted all the
-  drafts of its last verified round, or offers tools (``tool_choice`` not
-  ``"none"``) or asks for a JSON ``response_format`` (the chat endpoint marks
-  those in the request's sampling ``extra_args``, ``mark``);
-* ``base``: every other step, and a request's first decoding step.
+* ``full``: the width of a step whose every decoding request had high acceptance
+  on its last verified round (``>= min(drafts, 5)``), or forces a tool call
+  (``tool_choice`` not ``None``/``"none"``/``"auto"``) or asks for a JSON
+  ``response_format`` (the chat endpoint marks those in the request's sampling
+  ``extra_args``, ``mark``);
+* ``base``: every other step (including ``tool_choice="auto"`` agent turns while
+  reasoning with low draft acceptance), and a request's first decoding step.
 
 A decode batch verifies one width, so a single request without a full round
 keeps the step at ``base``. The step's width is capped by the adaptive_k load
@@ -65,9 +67,17 @@ def enabled() -> bool:
 
 
 def is_certain(request: Any) -> bool:
-    """A chat request whose output is a tool call or JSON by its own fields."""
+    """A chat request whose output is forced to a tool call or JSON schema.
+
+    ``tool_choice="auto"`` is intentionally excluded: coding agents attach tools
+    to every turn even when generating thousands of tokens of free-form
+    reasoning, so those turns should follow dynamic acceptance-based width
+    selection (``base`` during low-acceptance reasoning, promoting to ``full``
+    automatically during predictable code/tool stretches).
+    """
     tools = getattr(request, "tools", None)
-    if tools and getattr(request, "tool_choice", None) != "none":
+    tc = getattr(request, "tool_choice", None)
+    if tools and tc not in (None, "none", "auto"):
         return True
     fmt = getattr(request, "response_format", None)
     return getattr(fmt, "type", None) in _JSON_FORMATS
@@ -109,11 +119,13 @@ def _full_rounds(policy) -> dict[str, bool]:
 
 
 def observe(policy, req_id: str, num_draft_tokens: int, num_accepted: int) -> None:
-    """Record whether the request's verified round accepted every draft;
+    """Record whether the request's verified round achieved high acceptance
+    (>= min(drafts, 5): promotes base=5 -> full=10 on 5/5 accept and keeps
+    full=10 while accepting >= 5 drafts, dropping back to base=5 otherwise);
     called before ``policy.observe`` consumes a pending padded mark."""
     # Placeholder drafts (pending padded) carry no acceptance.
     if num_draft_tokens > 0 and not policy._pending_padded.get(req_id):
-        _full_rounds(policy)[req_id] = num_accepted >= min(num_draft_tokens, 7)
+        _full_rounds(policy)[req_id] = num_accepted >= min(num_draft_tokens, 5)
 
 
 def forget(policy, req_id: str) -> None:
