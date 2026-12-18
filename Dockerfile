@@ -6,8 +6,10 @@ FROM ${BASE_IMAGE}
 
 ARG MAX_JOBS=4
 ARG FETCH_DENSE_R5=1
-ARG DENSE_R5_COMMIT=be8244d8789e5d20080774026c307585e9e527f6
+ARG UPSTREAM_PREBUILT_COMMIT=be8244d8789e5d20080774026c307585e9e527f6
 ARG DENSE_R5_SHA256=c016e0838d1d6af66dd05f247d66fc7d4f9eeea21b20a411c4e07cab907ddea4
+ARG FITQ_I512_SHA256=8e544c9a5263b072cb8b92f250871474f08cb32aacc5c0ccb61fb92bbfc37c4f
+ARG FITQ_I640_SHA256=16de9d8018addcb8b91bed443223e0e49c3c677bbce2af7b869a23be5e60f1e9
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PATH="/opt/venv/bin:${PATH}"
@@ -31,9 +33,8 @@ RUN set -eux; \
       /opt/assembly/plugin/vllm_sm80/distributed/host_shm_cpu_reduce.cpp \
       -o /opt/assembly/plugin/vllm_sm80/distributed/_host_shm_cpu_reduce.so
 
-# 3. Build FITQ 1.0 kernels from source: fused rot1024_h8 + TP4 i640/i512 A4NX kernels
+# 3. Build fused zero-spill FITQ input-rotation kernel (rot1024_h8.cu) from source
 COPY overlay/fitq/rot1024_h8.cu /tmp/fitq-build/rot1024_h8.cu
-COPY overlay/a4nx/ /tmp/a4nx-src/
 RUN set -eux; \
     export CUDA_VISIBLE_DEVICES="" TORCH_CUDA_ARCH_LIST="8.0" MAX_JOBS="${MAX_JOBS}"; \
     PY_INC=$(/opt/venv/bin/python3 -c 'import sysconfig; print(sysconfig.get_path("include"))'); \
@@ -50,22 +51,44 @@ RUN set -eux; \
       -lc10 -lc10_cuda -ltorch -ltorch_cpu -ltorch_cuda -ltorch_python \
       /tmp/fitq-build/rot1024_h8.cu \
       -o /opt/assembly/plugin/vllm_sm80/kernels/fitq/librot1024_h8.so; \
-    /opt/venv/bin/python3 -uB /tmp/a4nx-src/build_libs.py \
-      --widths 640,512 \
-      --out /tmp/a4nx-out \
-      --build-root /tmp/a4nx-work \
-      --jobs 2; \
-    cp /tmp/a4nx-out/_a4nx_tp4_i512_C.so /tmp/a4nx-out/_a4nx_tp4_i640_C.so \
-      /opt/assembly/plugin/vllm_sm80/kernels/fitq/; \
-    rm -rf /tmp/fitq-build /tmp/a4nx-src /tmp/a4nx-out /tmp/a4nx-work
+    rm -rf /tmp/fitq-build
 
-# 4. Optionally fetch MIT-licensed SM80 AOT dense MXFP8 r5 extension (SHA-256 verified)
-#    Uses Python stdlib (base image omits curl). Set --build-arg FETCH_DENSE_R5=0 to skip
-#    and fall back cleanly to source-built mxfp8_thin V5.3.
+# 4. Fetch SHA-256-verified FITQ 1.0 (key=262 SyAv, Apache-2.0) TP4 extensions and
+#    optional MIT dense MXFP8 r5 extension from pinned upstream commit.
+#    Uses Python stdlib (base image omits curl). Set --build-arg FETCH_DENSE_R5=0 to
+#    skip dense_r5 and fall back cleanly to source-built mxfp8_thin V5.3.
 RUN set -eux; \
-    if [ "${FETCH_DENSE_R5}" = "1" ]; then \
-      /opt/venv/bin/python3 -c 'import hashlib, pathlib, urllib.request; url = "https://raw.githubusercontent.com/adrienbrault/deepseek-v4.1-flash-4x-cmp170hx/'"${DENSE_R5_COMMIT}"'/docker/depth-levers-r1/dense/_dsv41_dense_mxfp8_r5.so"; out = pathlib.Path("/opt/assembly/plugin/vllm_sm80/kernels/mxfp8_thin/_dsv41_dense_mxfp8_r5.so"); data = urllib.request.urlopen(url, timeout=120).read(); got = hashlib.sha256(data).hexdigest(); want = "'"${DENSE_R5_SHA256}"'"; assert got == want, f"SHA-256 mismatch: got {got}, want {want}"; out.write_bytes(data); print(f"Verified {out} ({len(data):,} bytes, sha256={got[:12]})")'; \
-    fi
+    /opt/venv/bin/python3 - <<'PY'
+import hashlib, os, pathlib, urllib.request
+
+commit = os.environ.get("UPSTREAM_PREBUILT_COMMIT") or "be8244d8789e5d20080774026c307585e9e527f6"
+base = f"https://raw.githubusercontent.com/adrienbrault/deepseek-v4.1-flash-4x-cmp170hx/{commit}/docker/depth-levers-r1"
+downloads = [
+    (
+        f"{base}/fitq/_a4nx_tp4_i512_C.so",
+        pathlib.Path("/opt/assembly/plugin/vllm_sm80/kernels/fitq/_a4nx_tp4_i512_C.so"),
+        os.environ["FITQ_I512_SHA256"],
+    ),
+    (
+        f"{base}/fitq/_a4nx_tp4_i640_C.so",
+        pathlib.Path("/opt/assembly/plugin/vllm_sm80/kernels/fitq/_a4nx_tp4_i640_C.so"),
+        os.environ["FITQ_I640_SHA256"],
+    ),
+]
+if os.environ.get("FETCH_DENSE_R5", "1") == "1":
+    downloads.append((
+        f"{base}/dense/_dsv41_dense_mxfp8_r5.so",
+        pathlib.Path("/opt/assembly/plugin/vllm_sm80/kernels/mxfp8_thin/_dsv41_dense_mxfp8_r5.so"),
+        os.environ["DENSE_R5_SHA256"],
+    ))
+
+for url, out, want in downloads:
+    data = urllib.request.urlopen(url, timeout=120).read()
+    got = hashlib.sha256(data).hexdigest()
+    assert got == want, f"{out.name} SHA-256 mismatch: got {got}, want {want}"
+    out.write_bytes(data)
+    print(f"Verified {out} ({len(data):,} bytes, sha256={got[:12]})")
+PY
 
 # 5. Build-time verification: confirm all built extensions AND model overlay files are present
 RUN set -eux; \

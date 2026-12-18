@@ -25,9 +25,8 @@ SOFTWARE.
 Dual-License Scope Note:
 - The recipe scripts, launcher/Dockerfile, configuration, documentation, and
   MIT-marked source files are licensed under the MIT License above.
-- New and modified vLLM `sm_80` plugin files under `overlay/plugin/` and
-  `overlay/a4nx/vendor/` carrying `SPDX-License-Identifier: Apache-2.0` (as well
-  as files derived from `Morrowmake/vllm-cmp170hx` and `vllm-project/vllm`) are
-  licensed under the Apache License, Version 2.0 (full text in
-  `licenses/LICENSE.fitq-apache2` and `overlay/a4nx/vendor/LICENSE`).
+- New and modified vLLM `sm_80` plugin files under `overlay/plugin/` carrying
+  `SPDX-License-Identifier: Apache-2.0` (as well as files derived from
+  `Morrowmake/vllm-cmp170hx` and `vllm-project/vllm`) are licensed under the
+  Apache License, Version 2.0 (full text in `licenses/LICENSE.fitq-apache2`).
 - See `NOTICE` and `licenses/` for full upstream copyright and attribution notices.

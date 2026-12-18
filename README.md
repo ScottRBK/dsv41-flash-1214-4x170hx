@@ -2,7 +2,7 @@
 
 High-throughput serving recipe for **DeepSeek-V4.1-Flash-1214** on four unlocked **64 GiB NVIDIA CMP 170HX** GPUs (`TP=4`, PCIe Gen2 x16 P2P) at the stock **180 W/card** power limit, with a **`1,076,354`-token pure-`bfloat16` KV cache** (`4.11×` concurrency at `262,144` context) and **no quality downgrade** (routed MoE upgraded from EXL3 `2.90 bpw` to FITQ `3.00 bpw`, or optionally kept on EXL3 `2.90 bpw`).
 
-Built as a Docker overlay on top of the public [Morrowmake `dsv41-flash-cmp170hx-recipe`](https://github.com/Morrowmake/dsv41-flash-cmp170hx-recipe) / [`vllm-cmp170hx`](https://github.com/Morrowmake/vllm-cmp170hx) base image with zero `.so` binaries committed to git: all custom `sm_80` CUDA/C++ extensions compile from source during `./build.sh`, and by default `./build.sh` also fetches one SHA-256-verified, MIT-licensed prebuilt dense MXFP8 extension (`_dsv41_dense_mxfp8_r5.so` from Adrien Brault's repo; pass `FETCH_DENSE_R5=0 ./build.sh` for a strictly 100% from-source build).
+Built as a Docker overlay on top of the public [Morrowmake `dsv41-flash-cmp170hx-recipe`](https://github.com/Morrowmake/dsv41-flash-cmp170hx-recipe) / [`vllm-cmp170hx`](https://github.com/Morrowmake/vllm-cmp170hx) base image with zero `.so` binaries committed to git: all custom `sm_80` CUDA/C++ extensions (`_exl3_C`, `_mxfp8_thin_C`, `_decops_C`, AVX2 `_host_shm_cpu_reduce`, and fused `librot1024_h8`) compile from source during `./build.sh`, while the two Apache-2.0 FITQ 1.0 (`key=262`) TP4 kernels (`_a4nx_tp4_i{512,640}_C.so`) and optional MIT dense MXFP8 extension (`_dsv41_dense_mxfp8_r5.so`; disableable via `FETCH_DENSE_R5=0 ./build.sh`) are fetched at build time from pinned commit `be8244d8` with strict SHA-256 verification.
 
 ## Measured Performance (`4× CMP 170HX @ 180 W`, pure `bfloat16` KV)
 
@@ -99,7 +99,7 @@ MODELS_DIR=/path/to/dsv41-flash-cmp170hx-recipe/models ./start.sh
 
 ## What's Inside
 
-1. **74-SM Native FITQ `3.00 bpw` INT8 Tensor Core Routed MoE (`overlay/a4nx/`, `overlay/fitq/`, `overlay/plugin/vllm_sm80/kernels/fitq/`):**
+1. **74-SM Native FITQ `3.00 bpw` INT8 Tensor Core Routed MoE (`overlay/fitq/`, `overlay/plugin/vllm_sm80/kernels/fitq/`):**
    - Upgrades routed MoE experts from EXL3 `2.90 bpw` to `AdrienBrault/DeepSeek-V4.1-Flash-1214-FITQ-3.0bpw` (`Codebook=5` `t3`, strictly higher bitrate and quality: `KL=0.0134`, `code KL=0.0037`, `98.79%` Top-1).
    - Moves MoE compute from ALU/FP16-bound EXL3 dequant (`7.46 ms/step`) onto Ampere's `2×`-throughput INT8 Tensor Cores (`4.33 ms/step` across all 40 layers).
    - Includes a zero-spill fused `rot1024_h8.cu` input Hadamard kernel (`librot1024_h8.so`), hardened per-width hook (`fitq_tp4_hook.py`), and a **74-SM CMP 170HX native `dispatch_table.json`** calibrated on real `L00` weights (replacing 108-SM A100 tuning; `scripts/calibrate_fitq_74sm.py` included).
@@ -114,8 +114,8 @@ MODELS_DIR=/path/to/dsv41-flash-cmp170hx-recipe/models ./start.sh
 5. **Fused `sm_80` Decode Operators (`csrc/decops/`) & `mhc_post` VRAM Fix (`sm80_mhc.py`):**
    - Custom CUDA `router_fused` v6 (FP64 DMMA, `0/1,116` routing ID mismatches), `wo_a_grouped` v3, CUDA `mhc_finish`, `prep_graph` capture (`VLLM_SM80_PREP_GRAPH_SWITCH`), `engram.wkv` decode replica, `markov_w2` 4× slice, `round_once` BF16 `hostshm`, and `SPLITKV_DECODE=1`.
    - Replaced `mhc_post`'s `[2048, 4, 4, 5120]` FP32 `640 MiB` broadcast with exact `torch.matmul` + in-place `addcmul_`, cutting peak activation VRAM by `563 MiB` and unlocking **`1,076,354` pure-`bfloat16` KV tokens** at `VLLM_SM80_GPU_MEM_UTIL=0.97`.
-6. **Speculative Decoding (`dspark_suffix.py` + `dspark_depth_policy.json`):**
-   - Adaptive DSpark depth (`K=10` single-user / `K=5` multi-user) recalibrated for `15–16 ms/step` decode latency, plus `SuffixHybrid` (`min_n=8, min_avail=3`) for `2.01×` speed on code edits/refactors.
+6. **Speculative Decoding (`dspark_suffix.py` + `dspark_depth_hint.py` + `dspark_depth_policy.json`):**
+   - Acceptance-driven DSpark depth (`base=5` during stochastic `T=1.0` reasoning including `tool_choice="auto"` coding-agent turns, auto-promoting to `full=10` whenever a step accepts `>= 5` drafts on predictable code/edits; `K=5` across `2–8×` concurrency), plus `SuffixHybrid` (`min_n=8, min_avail=3`) for `2.01×` speed on code edits/refactors.
 
 ---
 
@@ -140,4 +140,4 @@ MODELS_DIR=/path/to/dsv41-flash-cmp170hx-recipe/models ./start.sh
 
 ## Credits & Licenses
 
-Recipe scripts, configuration, and documentation are MIT-licensed ([`LICENSE`](LICENSE)); new and modified `vllm_sm80` plugin files under `overlay/plugin/` and `overlay/a4nx/vendor/` carrying Apache-2.0 headers retain the Apache-2.0 license. See [`NOTICE`](NOTICE) and [`licenses/`](licenses/) for full credits to **Morrowmake**, **Adrien Brault**, **Alex Brandes**, **Curtis White (CurtisAccelerate)**, **Turboderp (ExLlamaV3)**, **GNmac-lab**, **Matt Belli**, **LibertAIDAI**, **DeepSeek**, and the **vLLM** project.
+Recipe scripts, configuration, and documentation are MIT-licensed ([`LICENSE`](LICENSE)); new and modified `vllm_sm80` plugin files under `overlay/plugin/` carrying Apache-2.0 headers retain the Apache-2.0 license. See [`NOTICE`](NOTICE) and [`licenses/`](licenses/) for full credits to **Morrowmake**, **Adrien Brault**, **Alex Brandes**, **Curtis White (CurtisAccelerate)**, **Turboderp (ExLlamaV3)**, **GNmac-lab**, **Matt Belli**, **LibertAIDAI**, **DeepSeek**, and the **vLLM** project.
