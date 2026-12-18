@@ -1,0 +1,9 @@
+/.env
+/models/
+/cache/
+/logs/
+__pycache__/
+*.pyc
+*.pyo
+*.so
+*.log

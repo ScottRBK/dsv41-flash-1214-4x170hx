@@ -1,0 +1,66 @@
+dsv41-flash-1214-4x170hx
+Third-Party Notices and Attribution
+
+This recipe builds on open-source work from the CMP 170HX, ExLlamaV3, FITQ,
+and vLLM communities:
+
+1. Morrowmake — vllm-cmp170hx, dsv41-flash-cmp170hx-recipe, and FITQ
+   - https://github.com/Morrowmake/vllm-cmp170hx (Apache-2.0)
+     Base plugin commit: e11b375ab98ce84a3ee5792364e21bc25dcc78fa
+     Base image: ghcr.io/morrowmake/vllm-cmp170hx@sha256:73e79648b5e2a32633885c65ea2e4a83ffcd7f543899ffb890eeef7edbac709d
+   - https://github.com/Morrowmake/dsv41-flash-cmp170hx-recipe (MIT, base commit b6b5bfc)
+   - https://github.com/Morrowmake/fitq (Apache-2.0)
+   - Modified Apache-2.0 files under overlay/plugin/ (2026-12):
+     csrc/exl3/{moe_prefill_try.cu, moe_v2_try.cu, moe_v2_try/codec_moe_v2.cuh,
+     moe_v2_try/ops.h}, vllm_sm80/{envs.py, plugin.py},
+     vllm_sm80/distributed/{ce_ring_all_reduce.py, communicator.py, host_shm_all_reduce.py},
+     vllm_sm80/kernels/{warmup.py, exl3/{loader,ops,override,quant,utils}.py,
+     thin_gemm/thin_gemm_v74.py}, vllm_sm80/models/deepseek_v41/{sm80_attention.py,
+     sm80_engram_wkv.py, sm80_model.py, sm80_split_reduce.py, dspark_depth_policy.json,
+     ops/sm80_*.py}, vllm_sm80/spec_decode/{dspark_depth_hint,dspark_row_mask_kernel,
+     dspark_width,shard_argmax,warmup}.py, and vllm_sm80/worker/graph_mem_worker.py.
+   - See licenses/LICENSE.morrowmake-recipe, licenses/NOTICE.morrowmake,
+     and licenses/LICENSE.fitq-apache2 (full Apache-2.0 license text).
+
+2. Adrien Brault — deepseek-v4.1-flash-4x-cmp170hx & FITQ 3.00 bpw checkpoint
+   - https://github.com/adrienbrault/deepseek-v4.1-flash-4x-cmp170hx (MIT)
+     Pinned commit: be8244d8789e5d20080774026c307585e9e527f6
+   - https://huggingface.co/AdrienBrault/DeepSeek-V4.1-Flash-1214-FITQ-3.0bpw
+     Pinned revision: b916952d26e625aa1e4d5b640fd4f80d0937148b
+   - TP4 A4NX FITQ kernel build harness (overlay/a4nx/build_libs.py, patch_a4nx.py),
+     prep-graph CUDA capture pattern (overlay/plugin/vllm_sm80/ops/prep_graph.py),
+     MIT-licensed prebuilt AOT SM80 dense MXFP8 r5 extension (_dsv41_dense_mxfp8_r5.so,
+     fetched by pinned commit & SHA-256 during docker build), and FITQ 3.00 bpw
+     routed-expert weights.
+   - See licenses/LICENSE.adrienbrault.
+
+3. Alex Brandes — A4NX vendor sm_80 kernel sources
+   - overlay/a4nx/vendor/ (Apache-2.0, adapted from vllm-sm80 / ExLlamaV3 MIT).
+   - Note: overlay/a4nx/vendor/licenses/exl3/NOTICE refers to "the LICENSE file
+     at the root" for the Apache-2.0 text; in this repository, the Apache-2.0
+     license text is located at overlay/a4nx/vendor/LICENSE and
+     licenses/LICENSE.fitq-apache2.
+   - See overlay/a4nx/vendor/LICENSE, overlay/a4nx/vendor/NOTICE.upstream, and
+     overlay/a4nx/vendor/licenses/exl3/.
+
+4. Curtis White (CurtisAccelerate), Turboderp (ExLlamaV3), and GNmac-lab
+   - Curtis White / CurtisAccelerate (Apache-2.0): upstream basis for the
+     moe_v2_try / A4NX kernels.
+   - Turboderp / ExLlamaV3 (MIT): quantization format and kernel foundations
+     (see overlay/a4nx/vendor/licenses/exl3/LICENSE and NOTICE).
+   - GNmac-lab (MIT): grouped MXFP8 wo_a Triton kernel foundations referenced
+     in overlay/plugin/vllm_sm80/models/deepseek_v41/ops/sm80_wo_a_grouped.py.
+
+5. Matt Belli — ds41-flash-3x80gb
+   - https://github.com/mattbelli/ds41-flash-3x80gb (MIT)
+   - Reference FITQ 1.0 export layout and encoding conventions.
+   - See licenses/LICENSE.mattbelli.
+
+6. Model checkpoints & upstream engine
+   - DeepSeek-V4.1-Flash-1214:
+     https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214
+     (revision 1589ebaad349c28fa53ee02584ff0b48c1728522)
+   - LibertAIDAI EXL3 2.90 bpw + 4.0 bpw DSpark drafter:
+     https://huggingface.co/LibertAIDAI/DeepSeek-V4.1-Flash-1214-EXL3-2.9bpw
+     (revision d2b81d1ef1d58f81294ca77975369bac8a915da3)
+   - vLLM: https://github.com/vllm-project/vllm (Apache-2.0)

@@ -1,0 +1,7 @@
+/.git
+/models/
+/cache/
+/logs/
+/.env
+*.pyc
+__pycache__/
