@@ -60,13 +60,11 @@ RUN set -eux; \
     rm -rf /tmp/fitq-build /tmp/a4nx-src /tmp/a4nx-out /tmp/a4nx-work
 
 # 4. Optionally fetch MIT-licensed SM80 AOT dense MXFP8 r5 extension (SHA-256 verified)
-#    Set --build-arg FETCH_DENSE_R5=0 to skip and fall back cleanly to source-built mxfp8_thin V5.3.
+#    Uses Python stdlib (base image omits curl). Set --build-arg FETCH_DENSE_R5=0 to skip
+#    and fall back cleanly to source-built mxfp8_thin V5.3.
 RUN set -eux; \
     if [ "${FETCH_DENSE_R5}" = "1" ]; then \
-      URL="https://raw.githubusercontent.com/adrienbrault/deepseek-v4.1-flash-4x-cmp170hx/${DENSE_R5_COMMIT}/docker/depth-levers-r1/dense/_dsv41_dense_mxfp8_r5.so"; \
-      OUT="/opt/assembly/plugin/vllm_sm80/kernels/mxfp8_thin/_dsv41_dense_mxfp8_r5.so"; \
-      curl -fsSL --retry 3 "$URL" -o "$OUT"; \
-      echo "${DENSE_R5_SHA256}  ${OUT}" | sha256sum -c -; \
+      /opt/venv/bin/python3 -c 'import hashlib, pathlib, urllib.request; url = "https://raw.githubusercontent.com/adrienbrault/deepseek-v4.1-flash-4x-cmp170hx/'"${DENSE_R5_COMMIT}"'/docker/depth-levers-r1/dense/_dsv41_dense_mxfp8_r5.so"; out = pathlib.Path("/opt/assembly/plugin/vllm_sm80/kernels/mxfp8_thin/_dsv41_dense_mxfp8_r5.so"); data = urllib.request.urlopen(url, timeout=120).read(); got = hashlib.sha256(data).hexdigest(); want = "'"${DENSE_R5_SHA256}"'"; assert got == want, f"SHA-256 mismatch: got {got}, want {want}"; out.write_bytes(data); print(f"Verified {out} ({len(data):,} bytes, sha256={got[:12]})")'; \
     fi
 
 # 5. Build-time verification: confirm all built extensions AND model overlay files are present
